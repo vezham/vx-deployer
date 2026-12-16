@@ -12,10 +12,13 @@ version=${3:-}
 branch=${FEED_BRANCH:-mac-updates}
 [[ $project =~ ^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*$ && $project != *..* ]] || fail "Invalid app directory"
 [[ $branch =~ ^[a-zA-Z0-9_-]+$ ]] || fail "Invalid feed branch"
-valid_version "$version" || fail "Expected a version such as 1.2.3"
-tag=v$version
-
 case $mode in
+  preflight)
+    [[ $# == 2 && ${PUBLISH:-false} == false ]] || fail "Preflight cannot publish. Specify a release version to publish."
+    repo=${GITHUB_REPOSITORY:?}
+    commit=$(git rev-parse HEAD)
+    version=$(git show "$commit:$project/Config/Generated/macos.xcconfig" | awk '$1=="MARKETING_VERSION" {print $3}')
+    ;;
   local)
     [[ $# == 3 || ( $# == 4 && ${4:-} == --draft ) ]] || fail "Usage: local APP VERSION [--draft]"
     origin=$(git remote get-url origin)
@@ -30,8 +33,10 @@ case $mode in
     [[ $# == 3 && ( ${PUBLISH:-false} == false || ${PUBLISH:-false} == true ) ]] || fail "Invalid release options"
     repo=${GITHUB_REPOSITORY:?}
     ;;
-  *) fail "Choose local or ci" ;;
+  *) fail "Choose local, ci or preflight" ;;
 esac
+valid_version "$version" || fail "Expected a version such as 1.2.3"
+tag=v$version
 [[ $repo =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || fail "Invalid GitHub repository"
 feed_url="https://raw.githubusercontent.com/$repo/$branch/appcast.xml"
 download_url="https://github.com/$repo/releases/download/"
@@ -46,7 +51,16 @@ cleanup() {
 trap cleanup EXIT
 assets="$work/assets"
 mkdir "$assets"
-if [[ $mode == local ]]; then
+if [[ $mode == preflight ]]; then
+  read_settings
+  "$ssl" pkey -pubin -inform DER -in "$work/key.der" -pubcheck -noout
+  api 'releases?per_page=1' | jq -e 'type == "array"' >/dev/null
+  tag_sha=$(ref_sha "tags/$tag")
+  feed_sha=$(ref_sha "heads/$branch")
+  echo "$product $version ($build) at $commit, signing team $team, bundle $bundle"
+  echo "GitHub Releases accessible. Tag $tag: ${tag_sha:-absent}. Feed $branch: ${feed_sha:-absent}."
+  echo "Read-only preflight complete. No draft or signed package was verified."
+elif [[ $mode == local ]]; then
   source_dir=${APPLE_RELEASES_DIR:?Set APPLE_RELEASES_DIR to the signed release directory}
   receipt="$source_dir/.vx/$version.json"
   [[ -f $receipt ]] || fail "Missing package receipt at $receipt"

@@ -5,8 +5,11 @@ inputs:
     description: Path to the app from the root of the checked-out repository
     required: true
   version:
-    description: Marketing version without a v prefix
-    required: true
+    description: Marketing version without a v prefix, required for draft verification or publishing
+    required: false
+  preflight:
+    description: Check repository access and configuration without reading a draft or publishing
+    default: 'false'
   publish:
     description: Publish after validation
     default: 'false'
@@ -16,7 +19,21 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check the release configuration and GitHub access
+      if: inputs.preflight == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        APP_DIRECTORY: ${{ inputs.app-directory }}
+        FEED_BRANCH: ${{ inputs.feed-branch }}
+        PUBLISH: ${{ inputs.publish }}
+      run: bash "$GITHUB_ACTION_PATH/bin/main.sh" preflight "$APP_DIRECTORY"
+    - name: Test the release scripts with isolated fixtures
+      if: inputs.preflight == 'true'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/tests/run.sh"
     - name: Verify the Mac release and publish only on request
+      if: inputs.preflight != 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}

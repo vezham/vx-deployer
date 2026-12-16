@@ -40,6 +40,11 @@ Use a boolean `publish` input that defaults to false.
     feed-branch: mac-updates
 ```
 
+To check the setup before the first draft, use a separate job with `contents: read`,
+set `preflight: 'true'` and omit the version. This checks the full checkout, committed
+settings, Sparkle public key and GitHub release and ref access, then runs the fixture
+tests. Preflight rejects publication and skips package verification.
+
 The action verifies the draft by default. With `publish` enabled it rechecks the
 release and tag, publishes the verified draft, downloads all assets anonymously,
 then creates or advances a dedicated single-file feed branch. The default branch
