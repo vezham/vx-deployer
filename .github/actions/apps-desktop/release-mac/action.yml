@@ -1,0 +1,27 @@
+name: Release a signed Mac app
+description: Validate a GitHub draft and optionally publish its assets and Sparkle feed
+inputs:
+  app-directory:
+    description: Path to the app from the root of the checked-out repository
+    required: true
+  version:
+    description: Marketing version without a v prefix
+    required: true
+  publish:
+    description: Publish after validation
+    default: 'false'
+  feed-branch:
+    description: Dedicated branch containing appcast.xml
+    default: mac-updates
+runs:
+  using: composite
+  steps:
+    - name: Verify the Mac release and publish only on request
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        APP_DIRECTORY: ${{ inputs.app-directory }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        PUBLISH: ${{ inputs.publish }}
+        FEED_BRANCH: ${{ inputs.feed-branch }}
+      run: bash "$GITHUB_ACTION_PATH/bin/main.sh" ci "$APP_DIRECTORY" "$RELEASE_VERSION"

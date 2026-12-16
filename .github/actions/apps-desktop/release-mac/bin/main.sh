@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Run from the source repository root on a Mac with full Git history.
+set -euo pipefail
+export LC_ALL=C
+lib=$(cd "$(dirname "$0")/../lib" && pwd)
+source "$lib/verify.sh"
+source "$lib/github.sh"
+
+mode=${1:-}
+project=${2:-}
+version=${3:-}
+branch=${FEED_BRANCH:-mac-updates}
+[[ $project =~ ^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*$ && $project != *..* ]] || fail "Invalid app directory"
+[[ $branch =~ ^[a-zA-Z0-9_-]+$ ]] || fail "Invalid feed branch"
+valid_version "$version" || fail "Expected a version such as 1.2.3"
+tag=v$version
+
+case $mode in
+  local)
+    [[ $# == 3 || ( $# == 4 && ${4:-} == --draft ) ]] || fail "Usage: local APP VERSION [--draft]"
+    origin=$(git remote get-url origin)
+    case $origin in
+      https://github.com/*) repo=${origin#https://github.com/} ;;
+      git@github.com:*) repo=${origin#git@github.com:} ;;
+      *) fail "Expected a GitHub origin" ;;
+    esac
+    repo=${repo%.git}
+    ;;
+  ci)
+    [[ $# == 3 && ( ${PUBLISH:-false} == false || ${PUBLISH:-false} == true ) ]] || fail "Invalid release options"
+    repo=${GITHUB_REPOSITORY:?}
+    ;;
+  *) fail "Choose local or ci" ;;
+esac
+[[ $repo =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || fail "Invalid GitHub repository"
+feed_url="https://raw.githubusercontent.com/$repo/$branch/appcast.xml"
+download_url="https://github.com/$repo/releases/download/"
+work=$(mktemp -d)
+mountpoint="$work/mount"
+cleanup() {
+  if [[ -d $mountpoint ]]; then
+    hdiutil detach "$mountpoint" -quiet || rmdir "$mountpoint" || return 1
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+assets="$work/assets"
+mkdir "$assets"
+if [[ $mode == local ]]; then
+  source_dir=${APPLE_RELEASES_DIR:?Set APPLE_RELEASES_DIR to the signed release directory}
+  receipt="$source_dir/.vx/$version.json"
+  [[ -f $receipt ]] || fail "Missing package receipt at $receipt"
+  commit=$(jq -er .commit "$receipt")
+  read_settings
+  jq -e --arg version "$version" --arg feed "$feed_url" --arg base "$download_url" --arg key "$key" '
+    .version == $version and (.macos.release.sparkle |
+      .downloadBaseUrl == $base and .feedUrl == $feed and .publicKey == $key)
+  ' "$receipt" >/dev/null || fail "Package receipt mismatch"
+  verify_assets "$source_dir"
+  if [[ ${4:-} == --draft ]]; then
+    gh release create "$tag" --repo "$repo" --target "$commit" --draft \
+      --title "$product for Mac $version" \
+      --notes "Download $dmg for macOS $minimum or later. The ZIP and appcast are for automatic updates." \
+      "$assets"/*
+  else
+    echo "Verified locally. Add --draft to upload a draft."
+  fi
+else
+  verify_release
+  if [[ ${PUBLISH:-false} == true ]]; then
+    publish_release
+  else
+    echo "Verified $tag $commit without publishing."
+  fi
+fi
