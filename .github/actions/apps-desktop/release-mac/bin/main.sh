@@ -20,7 +20,8 @@ case $mode in
     version=$(git show "$commit:$project/Config/Generated/macos.xcconfig" | awk '$1=="MARKETING_VERSION" {print $3}')
     ;;
   local)
-    [[ $# == 3 || ( $# == 4 && ${4:-} == --draft ) ]] || fail "Usage: local APP VERSION [--draft]"
+    [[ $# == 3 || ( ${4:-} == --draft && ( $# == 4 || ( $# == 5 && ${5:-} == --prerelease ) ) ) ]] ||
+      fail "Usage: local APP VERSION [--draft [--prerelease]]"
     origin=$(git remote get-url origin)
     case $origin in
       https://github.com/*) repo=${origin#https://github.com/} ;;
@@ -31,6 +32,8 @@ case $mode in
     ;;
   ci)
     [[ $# == 3 && ( ${PUBLISH:-false} == false || ${PUBLISH:-false} == true ) ]] || fail "Invalid release options"
+    prerelease=${PRERELEASE-false}
+    [[ $prerelease == false || $prerelease == true ]] || fail "Invalid prerelease option"
     repo=${GITHUB_REPOSITORY:?}
     ;;
   *) fail "Choose local, ci or preflight" ;;
@@ -72,7 +75,9 @@ elif [[ $mode == local ]]; then
   ' "$receipt" >/dev/null || fail "Package receipt mismatch"
   verify_assets "$source_dir"
   if [[ ${4:-} == --draft ]]; then
-    gh release create "$tag" --repo "$repo" --target "$commit" --draft \
+    flags=(--draft)
+    if [[ ${5:-} == --prerelease ]]; then flags+=(--prerelease --latest=false); fi
+    gh release create "$tag" --repo "$repo" --target "$commit" "${flags[@]}" \
       --title "$product for Mac $version" \
       --notes "Download $dmg for macOS $minimum or later. The ZIP and appcast are for automatic updates." \
       "$assets"/*

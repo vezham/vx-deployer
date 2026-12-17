@@ -12,6 +12,11 @@ bash "$tool" local apps/sample 1.2.3 --draft
 ```
 
 The first command verifies an existing release. Only `--draft` uploads files.
+For a GitHub pre-release use `--draft --prerelease`, then pass `prerelease: 'true'`
+to the action both for verification and publication. The default is a standard
+release. The action rejects mismatches and leaves pre-releases off GitHub Latest.
+Both release types update the configured Sparkle feed. The GitHub pre-release
+label does not opt users in or out of that feed.
 The packager must write `.vx/VERSION.json` with the source SHA, version and
 `macos.release.sparkle` settings. The tool reads the product, team, bundle ID,
 version, feed and public key from the commit's `Config/Generated/macos.xcconfig`.

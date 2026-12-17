@@ -12,7 +12,7 @@ export APPLE_RELEASES_DIR="$sandbox/package" GITHUB_REPOSITORY=example/project F
 export sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export feed_url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/mac-updates/appcast.xml"
 export download_url="https://github.com/$GITHUB_REPOSITORY/releases/download/"
-export scenario=normal PUBLISH=false
+export scenario=normal PUBLISH=false PRERELEASE=false
 run() {
   : > log
   BASH_ENV="$action/tests/mock.sh" bash "$action/bin/main.sh" "$1" apps/sample 1.2.3 "${@:2}" > output
@@ -62,6 +62,8 @@ run local
 assert_log ''
 echo 'PASS local verification made no uploads'
 reject 'Usage' local --publish
+reject 'Usage' local --prerelease
+PRERELEASE=yes reject 'Invalid prerelease option' ci
 PUBLISH=yes reject "Invalid release options" ci
 sed -i "" "s|example/project|example/previous|" package/.vx/1.2.3.json
 reject "Package receipt mismatch" local --draft
@@ -81,8 +83,8 @@ assert_log draft
 echo 'PASS draft upload includes only public assets'
 
 record() {
-  ls -1 draft | jq -Rn --arg sha "$sha" --argjson draft "$1" \
-    '{id:10, target_commitish:$sha, tag_name:"v1.2.3", draft:$draft, prerelease:false,
+  ls -1 draft | jq -Rn --arg sha "$sha" --argjson draft "$1" --argjson prerelease "${2:-false}" \
+    '{id:10, target_commitish:$sha, tag_name:"v1.2.3", draft:$draft, prerelease:$prerelease,
       assets:([inputs] | to_entries | map({name:.value,id:.key,state:"uploaded",size:10}))}' > release.json
 }
 record true
@@ -123,3 +125,23 @@ cp original previous
 scenario=retry run ci
 assert_log "$downloads,feed"
 echo 'PASS retries repair the feed once without republishing'
+
+rm previous
+run local --draft --prerelease
+assert_log draft-prerelease
+PRERELEASE=true reject 'Release type mismatch' ci
+record true true
+reject 'Release type mismatch' ci
+export PRERELEASE=true
+PUBLISH=false run ci
+assert_log ''
+if scenario=wrong-type run ci 2>error; then exit 1; fi
+grep -q 'Could not confirm publication' error
+assert_log publish-prerelease
+run ci
+assert_log "publish-prerelease,$downloads,create,feed"
+record false true
+cp original previous
+scenario=retry run ci
+assert_log "$downloads,feed"
+echo 'PASS explicit pre-release publishes without Latest, verifies downloads and supports feed repair'

@@ -17,11 +17,13 @@ verify_release() {
   api 'releases?per_page=100' --paginate --slurp |
     jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] |
       if length == 1 then .[0] else error("Expected exactly one release for " + $tag) end' > "$selected"
-  jq -e '.prerelease == false and (.draft | type == "boolean") and
+  jq -e --argjson expected "$prerelease" '.prerelease == $expected' "$selected" >/dev/null ||
+    fail "Release type mismatch: expected prerelease=$prerelease"
+  jq -e '(.draft | type == "boolean") and
     (.id | type == "number") and (.assets | length > 0) and
     all(.assets[]; .state == "uploaded" and (.id | type == "number") and
         (.name | test("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\z")))' "$selected" >/dev/null ||
-      fail "Expected a standard release with complete, safely named assets"
+      fail "Expected a release with complete, safely named assets"
   release_path="releases/$(jq -r .id "$selected")"
   draft=$(jq -r .draft "$selected")
   commit=$(jq -er .target_commitish "$selected")
@@ -95,7 +97,11 @@ publish_release() {
   current_parent=$(ref_sha "heads/$branch")
   [[ $current_parent == "$parent" ]] || fail "Feed branch changed during verification"
   if [[ $draft == true ]]; then
-    api "$release_path" --method PATCH -F draft=false -f make_latest=true >/dev/null
+    local latest=true
+    if [[ $prerelease == true ]]; then latest=false; fi
+    api "$release_path" --method PATCH -F draft=false -F prerelease="$prerelease" -f make_latest="$latest" |
+      jq -e --argjson expected "$prerelease" '.draft == false and .prerelease == $expected' >/dev/null ||
+      fail "Could not confirm publication and release type"
   fi
   [[ $(ref_sha "tags/$tag") == "$commit" ]] || fail "Published tag mismatch"
   for file in "$assets"/*; do

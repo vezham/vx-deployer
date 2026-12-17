@@ -37,7 +37,10 @@ gh() {
     for f in "$@"; do
       if [[ -f $f ]]; then cp "$f" draft/; fi
     done
-    echo draft >> log
+    if [[ $* == *" --prerelease --latest=false "* ]]; then
+      echo draft-prerelease >> log
+    elif [[ $* == *" --prerelease"* ]]; then exit 93
+    else echo draft >> log; fi
     return
   fi
   [[ $1 == api && $2 == repos/example/project/* ]] || exit 94
@@ -51,7 +54,12 @@ gh() {
     releases/10)
       if [[ ${3:-} == --method && ${4:-} == PATCH ]]; then
         [[ $* == *draft=false* ]] || exit 95
-        echo publish >> log
+        if [[ $* == *" -F prerelease=true -f make_latest=false" ]]; then
+          echo publish-prerelease >> log
+        elif [[ $* == *" -F prerelease=false -f make_latest=true" ]]; then
+          echo publish >> log
+        else exit 95; fi
+        jq --arg scenario "$scenario" '.draft=false | if $scenario=="wrong-type" then .prerelease=(.prerelease|not) else . end' release.json
       elif [[ $scenario == changed ]]; then
         jq '.assets[0].size += 1' release.json
       else

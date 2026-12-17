@@ -13,6 +13,9 @@ inputs:
   publish:
     description: Publish after validation
     default: 'false'
+  prerelease:
+    description: Require a GitHub pre-release and publish it to the configured Sparkle feed without marking it Latest
+    default: 'false'
   feed-branch:
     description: Dedicated branch containing appcast.xml
     default: mac-updates
@@ -39,6 +42,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         APP_DIRECTORY: ${{ inputs.app-directory }}
         RELEASE_VERSION: ${{ inputs.version }}
+        PRERELEASE: ${{ inputs.prerelease }}
         PUBLISH: ${{ inputs.publish }}
         FEED_BRANCH: ${{ inputs.feed-branch }}
       run: bash "$GITHUB_ACTION_PATH/bin/main.sh" ci "$APP_DIRECTORY" "$RELEASE_VERSION"
