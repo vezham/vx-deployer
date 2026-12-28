@@ -1,0 +1,67 @@
+name: Prepare macOS benchmark
+description: Verify XcodeGen and check out the previous published version alongside the candidate
+inputs:
+  version:
+    description: Candidate marketing version (major.minor.patch)
+    required: true
+  tag-prefix:
+    description: Release tag prefix
+    default: v
+  xcodegen-version:
+    description: Pinned XcodeGen version
+    default: '2.48.0'
+  xcodegen-sha256:
+    description: SHA-256 of xcodegen.zip
+    default: 620c9f0dc10849f94728ab5df52d225ebab8187439dd6fee1925e59e80dff892
+outputs:
+  baseline:
+    description: Absolute path of the detached release checkout
+    value: ${{ steps.previous.outputs.path }}
+  version:
+    description: Marketing version of the baseline
+    value: ${{ steps.previous.outputs.version }}
+  sha:
+    description: Source commit of the baseline
+    value: ${{ steps.previous.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - name: Restore pinned XcodeGen
+      id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/vx-tools/xcodegen.zip
+        key: vx-xcodegen-${{ inputs.xcodegen-sha256 }}
+    - name: Check cached archive or fetch with bounded retries
+      shell: bash
+      env:
+        VERSION: ${{ inputs.xcodegen-version }}
+        SHA256: ${{ inputs.xcodegen-sha256 }}
+      run: |
+        set -euo pipefail
+        [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$SHA256" =~ ^[a-f0-9]{64}$ ]]
+        mkdir -p "$RUNNER_TEMP/vx-tools"
+        cd "$RUNNER_TEMP/vx-tools"
+        verify() { echo "$SHA256  xcodegen.zip" | shasum -a 256 -c -; }
+        if [[ ! -f xcodegen.zip ]] || ! verify; then
+          curl -fsSL --retry 2 --retry-connrefused --connect-timeout 15 --max-time 90 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip" -o xcodegen.zip
+          verify
+        fi
+        ditto -x -k xcodegen.zip .
+        ./xcodegen/bin/xcodegen version
+        echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: Cache verified archive
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/vx-tools/xcodegen.zip
+        key: vx-xcodegen-${{ inputs.xcodegen-sha256 }}
+    - name: Resolve published baseline
+      id: previous
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+      run: python3 -B "$GITHUB_ACTION_PATH/previous.py"

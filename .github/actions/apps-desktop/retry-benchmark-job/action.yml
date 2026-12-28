@@ -1,0 +1,12 @@
+name: Retry lost benchmark runner
+description: Retry a benchmark job once on GitHub infrastructure loss
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@v8
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+      with:
+        script: |
+          const retry = require(process.env.ACTION_DIR + '/retry.cjs')
+          await retry(github, context)
