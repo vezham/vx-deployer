@@ -1,0 +1,99 @@
+name: Cache previous Apple benchmark
+description: Restore an exact ad hoc baseline or run the caller's build script and save the verified app
+inputs:
+  source:
+    description: Detached release checkout
+    required: true
+  sha:
+    description: Full release source commit
+    required: true
+  version:
+    description: Expected marketing version
+    required: true
+  identifier:
+    description: Dedicated benchmark bundle identifier
+    required: true
+  sdk:
+    description: macosx or iphonesimulator
+    required: true
+  build-script:
+    description: Bash script that builds VX_SOURCE into VX_APP
+    required: true
+  fingerprint:
+    description: Digest of the measurement driver, build scripts and external configuration
+    required: true
+  validator:
+    description: Path to VxBenchmark apple_baseline.py
+    default: packages-apple/vx-benchmark/tools/apple_baseline.py
+  cold:
+    description: Bypass restore for cache timing checks
+    default: 'false'
+outputs:
+  app:
+    description: Verified benchmark app
+    value: ${{ steps.identity.outputs.app }}
+  hit:
+    description: True only for a validated exact hit
+    value: ${{ steps.prepare.outputs.hit }}
+runs:
+  using: composite
+  steps:
+    - id: identity
+      shell: bash
+      env:
+        VX_VERSION: ${{ inputs.version }}
+        VX_IDENTIFIER: ${{ inputs.identifier }}
+        VX_SHA: ${{ inputs.sha }}
+        VX_SDK: ${{ inputs.sdk }}
+        VX_INPUTS: ${{ inputs.fingerprint }}
+        TOOL: ${{ inputs.validator }}
+        BUILD_SCRIPT: ${{ inputs.build-script }}
+        VX_SOURCE: ${{ inputs.source }}
+      run: |
+        set -euo pipefail
+        [[ -n "$VX_INPUTS" && "$(git -C "$VX_SOURCE" rev-parse HEAD)" == "$VX_SHA" ]]
+        export VX_INPUTS="$VX_INPUTS-$(shasum -a 256 "$TOOL" "$BUILD_SCRIPT" | shasum -a 256 | cut -d' ' -f1)"
+        key=$(python3 -B "$TOOL" key)
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+        echo "app=$RUNNER_TEMP/$key/Baseline.app" >> "$GITHUB_OUTPUT"
+    - name: Restore exact benchmark bundle
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        lookup-only: ${{ inputs.cold }}
+        path: ${{ steps.identity.outputs.app }}
+        key: ${{ steps.identity.outputs.key }}
+    - name: Verify or compile the baseline
+      id: prepare
+      shell: bash
+      env:
+        VX_APP: ${{ steps.identity.outputs.app }}
+        VX_SOURCE: ${{ inputs.source }}
+        VX_IDENTIFIER: ${{ inputs.identifier }}
+        VX_SDK: ${{ inputs.sdk }}
+        VX_VERSION: ${{ inputs.version }}
+        TOOL: ${{ inputs.validator }}
+        BUILD_SCRIPT: ${{ inputs.build-script }}
+        RESTORED: ${{ inputs.cold != 'true' && steps.restore.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        hit=false
+        if [[ "$RESTORED" == true ]] && python3 -B "$TOOL" verify; then
+          hit=true
+        else
+          if [[ -e "$VX_APP" || -L "$VX_APP" ]]; then
+            echo "::warning::Rejected cached baseline, rebuilding from source"
+            mv "$VX_APP" "$VX_APP.rejected"
+          fi
+          mkdir -p "$(dirname "$VX_APP")"
+          bash "$BUILD_SCRIPT"
+          python3 -B "$TOOL" verify
+        fi
+        echo "hit=$hit" >> "$GITHUB_OUTPUT"
+        echo "Baseline $VX_VERSION ($VX_SDK) verified cache hit: $hit" | tee -a "$GITHUB_STEP_SUMMARY"
+    - name: Save verified benchmark app
+      if: steps.prepare.outputs.hit != 'true' && steps.restore.outputs.cache-hit != 'true' && github.ref_name == github.event.repository.default_branch && github.event_name != 'pull_request'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.identity.outputs.app }}
+        key: ${{ steps.identity.outputs.key }}
