@@ -7,17 +7,26 @@ module.exports = async function retry(github, context) {
       !['failure', 'cancelled'].includes(run.conclusion)) return;
   const { actions, checks, repos } = github.rest;
   const jobs = await github.paginate(actions.listJobsForWorkflowRun, { ...context.repo, run_id: run.id });
+  const lost = [];
   for (const job of jobs) {
-    if (!/^(benchmarks \/ )?measure \([a-z]+\)$/.test(job.name) ||
+    if (!/^(benchmarks \/ )?measure \([a-z][a-z0-9-]*\)$/.test(job.name) ||
         !['failure', 'cancelled'].includes(job.conclusion)) continue;
     const check = Number(job.check_run_url.split('/').pop());
     const annotations = await github.paginate(checks.listAnnotations, { ...context.repo, check_run_id: check });
     if (!annotations.some(({ message }) =>
       /^(The job was not acquired by Runner of type hosted|The hosted runner lost communication with the server)/i.test(message))) continue;
-    const { data } = await repos.getBranch({ ...context.repo, branch: run.head_branch });
-    if (data.commit.sha !== run.head_sha) return;
-    console.log('Retrying lost runner for job ' + job.id);
-    await github.request('POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun', { ...context.repo, job_id: job.id });
-    return;
+    lost.push(job.id);
+  }
+  if (!lost.length) return;
+  const { data } = await repos.getBranch({ ...context.repo, branch: run.head_branch });
+  if (data.commit.sha !== run.head_sha) return;
+  // GitHub permits a single rerun request per attempt. Only batch when
+  // every unsuccessful job is a confirmed infrastructure loss.
+  if (lost.length > 1 && jobs.every(job => job.conclusion === 'success' || lost.includes(job.id))) {
+    await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs',
+      { ...context.repo, run_id: run.id });
+  } else {
+    await github.request('POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun',
+      { ...context.repo, job_id: lost[0] });
   }
 };

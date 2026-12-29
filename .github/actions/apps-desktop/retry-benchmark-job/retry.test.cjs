@@ -27,3 +27,28 @@ test('retry only the first loss on the current trusted default branch', async ()
   await check({});
   assert.equal(calls, 2);
 });
+
+test('batch lost runners only if every other job succeeded', async () => {
+  const repository = { full_name: 'org/repo', default_branch: 'main' };
+  const run = { id: 50, head_repository: repository, head_branch: 'main', event: 'schedule', run_attempt: 1,
+    head_sha: 'a', conclusion: 'cancelled' };
+  const jobs = ['ipad-1', 'mac'].map((suite, id) => ({
+    id: id + 1, name: 'benchmarks / measure (' + suite + ')', conclusion: 'cancelled',
+    check_run_url: 'https://api.github.com/check-runs/' + (id + 1),
+  }));
+  jobs.push({ name: 'benchmarks / plan', conclusion: 'success' });
+  const calls = [];
+  const github = {
+    rest: { actions: { listJobsForWorkflowRun: 'jobs' }, checks: { listAnnotations: 'annotations' },
+      repos: { getBranch: async () => ({ data: { commit: { sha: 'a' } } }) } },
+    paginate: async endpoint => endpoint === 'jobs' ? jobs : [{ message: 'The job was not acquired by Runner of type hosted' }],
+    request: async (_, params) => calls.push(params),
+  };
+  const context = { payload: { repository, workflow_run: run } };
+  await retry(github, context);
+  jobs.push({ name: 'benchmarks / measure (web)', conclusion: 'failure', check_run_url: 'https://api.github.com/check-runs/3' });
+  github.paginate = async (endpoint, params) => endpoint === 'jobs' ? jobs : params.check_run_id === 3 ? [] :
+    [{ message: 'The hosted runner lost communication with the server' }];
+  await retry(github, context);
+  assert.deepEqual(calls, [{ run_id: 50 }, { job_id: 1 }]);
+});

@@ -1,0 +1,175 @@
+name: Apple app benchmarks
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        required: true
+        type: string
+        description: Unique report prefix for this app and platform
+      driver:
+        required: true
+        type: string
+        description: Directory containing benchmark.json, ci.sh and build-baseline.sh
+      identifier:
+        required: true
+        type: string
+        description: Dedicated ad hoc benchmark bundle ID
+      sdk:
+        required: true
+        type: string
+        description: macosx or iphonesimulator
+      tools:
+        type: string
+        default: packages-apple/vx-benchmark/tools
+      tag-prefix:
+        type: string
+        default: v
+      xcode:
+        type: string
+        default: ''
+        description: Preferred Xcode version when installed on the runner
+      suite:
+        type: string
+        default: full
+      version:
+        type: string
+        default: ''
+        description: Require a full run matching this marketing version
+      cold:
+        type: boolean
+        default: false
+      intel:
+        type: boolean
+        default: true
+      enforce-budgets:
+        type: boolean
+        default: false
+      extra-inputs:
+        type: string
+        default: ''
+        description: Additional baseline build inputs outside the driver directory (glob)
+    secrets:
+      HEROUI_AUTH_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  VX_DRIVER: ${{ inputs.driver }}
+  VX_TOOLS: ${{ inputs.tools }}
+  NX_NO_CLOUD: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate the suite and version before allocating Macs
+        id: plan
+        env:
+          VX_EXPECTED: ${{ inputs.version }}
+          VX_SUITE: ${{ inputs.suite }}
+          VX_INTEL: ${{ inputs.intel }}
+          VX_SDK: ${{ inputs.sdk }}
+        run: |
+          [[ "$VX_SDK" == macosx || "$VX_SDK" == iphonesimulator ]]
+          python3 -B "$VX_TOOLS/apple_suite.py" plan
+
+  measure:
+    name: measure (${{ matrix.suite }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
+    env:
+      npm_config_fetch_retries: '2'
+      npm_config_fetch_retry_mintimeout: '5000'
+      npm_config_fetch_retry_maxtimeout: '30000'
+      VX_SUITE: ${{ matrix.suite }}
+      VX_CASES: ${{ matrix.cases }}
+      VX_VERSION: ${{ needs.plan.outputs.version }}
+      VX_SDK: ${{ inputs.sdk }}
+      VX_ENFORCE_BUDGETS: ${{ inputs.enforce-budgets }}
+    steps:
+      - uses: vezham/vx-deployer/.github/actions/common/setup-checkout@a5ad2eefda1a028c9f3ecc0257355c73340a1389
+        with:
+          GIT_REPO: ${{ github.repository }}
+          GIT_BRANCH: ${{ github.sha }}
+      - uses: vezham/vx-deployer/.github/actions/common/setup-install@a5ad2eefda1a028c9f3ecc0257355c73340a1389
+        with:
+          HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
+
+      - name: Select Xcode and report path
+        env:
+          PREFERRED: ${{ inputs.xcode }}
+        run: |
+          if [[ -n "$PREFERRED" && -d "/Applications/Xcode_$PREFERRED.app" ]]; then
+            export DEVELOPER_DIR="/Applications/Xcode_$PREFERRED.app/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          xcrun --sdk "$VX_SDK" --show-sdk-version
+          echo "VX_REPORT=$RUNNER_TEMP/benchmark-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json" >> "$GITHUB_ENV"
+
+      - name: Prepare previous published source and verified XcodeGen
+        id: previous
+        uses: vezham/vx-deployer/.github/actions/apps-desktop/setup-benchmark-mac@a5ad2eefda1a028c9f3ecc0257355c73340a1389
+        with:
+          version: ${{ needs.plan.outputs.version }}
+          tag-prefix: ${{ inputs.tag-prefix }}
+
+      - name: Test measurement and app libraries
+        run: bash "$VX_DRIVER/ci.sh" test
+
+      - name: Prepare verified baseline app
+        id: baseline
+        uses: vezham/vx-deployer/.github/actions/apps-apple/cache-benchmark-baseline@a5ad2eefda1a028c9f3ecc0257355c73340a1389
+        with:
+          source: ${{ steps.previous.outputs.baseline }}
+          sha: ${{ steps.previous.outputs.sha }}
+          version: ${{ steps.previous.outputs.version }}
+          identifier: ${{ inputs.identifier }}
+          sdk: ${{ inputs.sdk }}
+          build-script: ${{ inputs.driver }}/build-baseline.sh
+          validator: ${{ inputs.tools }}/apple_baseline.py
+          fingerprint: ${{ hashFiles(format('{0}/**/*.swift', inputs.driver), format('{0}/**/*.sh', inputs.driver), format('{0}/benchmark.json', inputs.driver), inputs.extra-inputs || format('{0}/benchmark.json', inputs.driver)) }}
+          cold: ${{ inputs.cold }}
+
+      - name: Build fresh Release candidate
+        run: bash "$VX_DRIVER/ci.sh" build
+
+      - name: Compare both versions serially on this runner
+        env:
+          VX_PREVIOUS: ${{ steps.previous.outputs.version }}
+          VX_BASE_APP: ${{ steps.baseline.outputs.app }}
+          VX_BASE_SHA: ${{ steps.previous.outputs.sha }}
+        run: |
+          bash "$VX_DRIVER/ci.sh" measure
+          python3 -B "$VX_TOOLS/apple_suite.py" check
+
+      - name: Summarize completed cases
+        if: always()
+        run: |
+          if [[ -f "$VX_REPORT" ]]; then
+            bash "$VX_DRIVER/ci.sh" summary >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Save measurements including partial results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.app }}-benchmarks-${{ matrix.suite }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/benchmark-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 30
