@@ -28,7 +28,7 @@ test('retry only the first loss on the current trusted default branch', async ()
   assert.equal(calls, 2);
 });
 
-test('batch lost runners only if every other job succeeded', async () => {
+test('batch runner losses alongside successful and skipped jobs, never alongside test failures', async () => {
   const repository = { full_name: 'org/repo', default_branch: 'main' };
   const run = { id: 50, head_repository: repository, head_branch: 'main', event: 'schedule', run_attempt: 1,
     head_sha: 'a', conclusion: 'cancelled' };
@@ -46,9 +46,14 @@ test('batch lost runners only if every other job succeeded', async () => {
   };
   const context = { payload: { repository, workflow_run: run } };
   await retry(github, context);
+  // Ark's reserved Mac route always skips the library job for benchmarks.
+  jobs.push({ name: 'reserved / libraries', conclusion: 'skipped' });
+  jobs.push({ id: 4, name: 'measure (mobile)', conclusion: 'cancelled',
+    check_run_url: 'https://api.github.com/check-runs/4' });
+  await retry(github, context);
   jobs.push({ name: 'benchmarks / measure (web)', conclusion: 'failure', check_run_url: 'https://api.github.com/check-runs/3' });
   github.paginate = async (endpoint, params) => endpoint === 'jobs' ? jobs : params.check_run_id === 3 ? [] :
     [{ message: 'The hosted runner lost communication with the server' }];
   await retry(github, context);
-  assert.deepEqual(calls, [{ run_id: 50 }, { job_id: 1 }]);
+  assert.deepEqual(calls, [{ run_id: 50 }, { run_id: 50 }, { job_id: 1 }]);
 });

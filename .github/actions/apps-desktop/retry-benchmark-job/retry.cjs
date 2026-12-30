@@ -22,7 +22,7 @@ module.exports = async function retry(github, context) {
   if (data.commit.sha !== run.head_sha) return;
   // GitHub permits a single rerun request per attempt. Only batch when
   // every unsuccessful job is a confirmed infrastructure loss.
-  if (lost.length > 1 && jobs.every(job => job.conclusion === 'success' || lost.includes(job.id))) {
+  if (lost.length > 1 && jobs.every(job => ['success', 'skipped'].includes(job.conclusion) || lost.includes(job.id))) {
     await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs',
       { ...context.repo, run_id: run.id });
   } else {
