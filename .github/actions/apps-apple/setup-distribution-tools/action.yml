@@ -1,0 +1,28 @@
+name: Install Apple distribution tools
+description: Verify the locked vx-apple-pkgs archive and set VX_DISTRIBUTION_TOOLS for later steps
+inputs:
+  lock:
+    description: JSON file with the release version and SHA-256 from the app repository
+    required: true
+outputs:
+  directory:
+    description: Verified macOS packaging tools directory
+    value: ${{ steps.install.outputs.directory }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/vx-apple-distribution-tools/*/*.zip
+        key: vx-apple-distribution-tools-v1-${{ hashFiles(inputs.lock) }}
+    - name: Verify Apple tools
+      id: install
+      shell: bash
+      env:
+        LOCK: ${{ inputs.lock }}
+        VX_DISTRIBUTION_CACHE: ${{ runner.temp }}/vx-apple-distribution-tools
+      run: |
+        set -euo pipefail
+        directory=$(python3 -B "$GITHUB_ACTION_PATH/../setup-benchmark-tools/install.py" "$LOCK" distribution)
+        echo "directory=$directory" >> "$GITHUB_OUTPUT"
+        echo "VX_DISTRIBUTION_TOOLS=$directory" >> "$GITHUB_ENV"

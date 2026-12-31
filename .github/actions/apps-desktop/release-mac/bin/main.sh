@@ -38,6 +38,14 @@ case $mode in
     ;;
   *) fail "Choose local, ci or preflight" ;;
 esac
+# App-specific checks can source the same digest-verified toolkit used for packaging.
+lock="$project/tools/distribution.lock.json"
+if [[ -f "$lock" ]]; then
+  installer="$lib/../../../apps-apple/setup-benchmark-tools/install.py"
+  VX_DISTRIBUTION_TOOLS=$(python3 -I -B "$installer" "$lock" distribution)
+  export VX_DISTRIBUTION_TOOLS
+fi
+
 valid_version "$version" || fail "Expected a version such as 1.2.3"
 tag=v$version
 [[ $repo =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || fail "Invalid GitHub repository"

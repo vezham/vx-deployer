@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import json
 import unittest
 
-from install import FILES, install
+from install import DISTRIBUTION, FILES, install
 
 
 class InstallTests(unittest.TestCase):
@@ -51,3 +51,22 @@ class InstallTests(unittest.TestCase):
         with patch('install.subprocess.run', side_effect=self.download):
             with self.assertRaisesRegex(ValueError, 'contents'):
                 install(self.lock, self.root)
+
+    def test_distribution_assets(self):
+        self.pack(DISTRIBUTION)
+
+        def download(args, check):
+            self.assertTrue(check)
+            self.assertTrue(args[-1].endswith('/27.2.0/vx-apple-distribution-tools-27.2.0.zip'))
+            Path(args[-2]).write_bytes(self.asset.read_bytes())
+
+        with patch('install.subprocess.run', side_effect=download):
+            tools = install(self.lock, self.root, "distribution")
+            self.assertTrue((tools / 'check-mac.sh').stat().st_mode & 0o100)
+            self.assertTrue((tools / 'dmg/dmg-background.tiff').is_file())
+            (tools / 'dmg/dmg.py').write_text('modified')
+            install(self.lock, self.root, "distribution")
+            self.assertEqual((tools / 'dmg/dmg.py').read_text(), 'answer = 42')
+            self.pack((*DISTRIBUTION, '../escape'))
+            with self.assertRaisesRegex(ValueError, 'contents'):
+                install(self.lock, self.root, "distribution")

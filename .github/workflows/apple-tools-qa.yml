@@ -1,0 +1,27 @@
+name: Apple tools QA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [timeline]
+    paths:
+      - '.github/actions/apps-apple/setup-*/**'
+      - '.github/actions/apps-desktop/release-mac/**'
+      - '.github/workflows/apple-tools-qa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test benchmark and distribution tool installers
+        working-directory: .github/actions/apps-apple/setup-benchmark-tools
+        run: python3 -B -m unittest
+      - name: Test Mac release verification with mock services
+        run: bash .github/actions/apps-desktop/release-mac/tests/run.sh
