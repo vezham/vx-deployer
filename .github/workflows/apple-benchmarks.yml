@@ -22,6 +22,10 @@ on:
       tools:
         type: string
         default: packages-apple/vx-benchmark/tools
+      tools-lock:
+        description: Optional JSON lock file for the released Apple benchmark tools
+        type: string
+        default: ''
       tag-prefix:
         type: string
         default: v
@@ -73,6 +77,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Install published benchmark tools
+        id: tools
+        if: inputs.tools-lock != ''
+        uses: vezham/vx-deployer/.github/actions/apps-apple/setup-benchmark-tools@a683c2f1fe7134a5f1d41288829a1836bc228773
+        with:
+          lock: ${{ inputs.tools-lock }}
       - name: Validate the suite and version before allocating Macs
         id: plan
         env:
@@ -110,6 +120,12 @@ jobs:
         with:
           HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
 
+      - name: Install published benchmark tools
+        id: tools
+        if: inputs.tools-lock != ''
+        uses: vezham/vx-deployer/.github/actions/apps-apple/setup-benchmark-tools@a683c2f1fe7134a5f1d41288829a1836bc228773
+        with:
+          lock: ${{ inputs.tools-lock }}
       - name: Select Xcode and report path
         env:
           PREFERRED: ${{ inputs.xcode }}
@@ -142,8 +158,8 @@ jobs:
           identifier: ${{ inputs.identifier }}
           sdk: ${{ inputs.sdk }}
           build-script: ${{ inputs.driver }}/build-baseline.sh
-          validator: ${{ inputs.tools }}/apple_baseline.py
-          fingerprint: ${{ hashFiles(format('{0}/**/*.swift', inputs.driver), format('{0}/**/*.sh', inputs.driver), format('{0}/benchmark.json', inputs.driver), inputs.extra-inputs || format('{0}/benchmark.json', inputs.driver)) }}
+          validator: ${{ steps.tools.outputs.directory || inputs.tools }}/apple_baseline.py
+          fingerprint: ${{ hashFiles(format('{0}/**/*.swift', inputs.driver), format('{0}/**/*.sh', inputs.driver), format('{0}/benchmark.json', inputs.driver), inputs.extra-inputs || format('{0}/benchmark.json', inputs.driver), inputs.tools-lock || format('{0}/benchmark.json', inputs.driver)) }}
           cold: ${{ inputs.cold }}
 
       - name: Build fresh Release candidate
